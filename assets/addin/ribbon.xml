@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui" onLoad="SwarmLoad">
+  <ribbon startFromScratch="false"><tabs>
+    <tab id="codexSwarmTab" label="多光标演示" insertAfterMso="TabView">
+      <group id="codexSwarmGroup" label="WPS Mouse Swarm">
+        <button id="codexSwarmStatus" label="演示状态" size="large" onAction="SwarmStatus" imageMso="Info"/>
+      </group>
+    </tab>
+  </tabs></ribbon>
+</customUI>

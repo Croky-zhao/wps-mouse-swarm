@@ -1,0 +1,4 @@
+interface:
+  display_name: "WPS 多光标助手"
+  short_description: "在 Mac 的真实 WPS 表格中按需求填表、计算和绘图，实时显示多光标"
+  default_prompt: "用 $wps-mouse-swarm 在当前 WPS 表格副本中按我的需求处理数据，显示多个彩色光标并校验结果。"
