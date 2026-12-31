@@ -68,13 +68,13 @@ def auth():
     check(not AUTH.is_symlink() and (not value or re.fullmatch('[0-9a-f]{64}',value)),'本机加载项密钥文件异常。')
     return value
 
-def installed_files():
+def installed_files(version=VERSION):
     cfg=('var SWARM_ROOT = '+json.dumps(str(RUNS.resolve()))+';\nvar SWARM_VERSION = '+
-         json.dumps(VERSION)+';\nvar SWARM_AUTH = '+json.dumps(auth())+';\nvar SWARM_PLAN = '+json.dumps(PLAN,separators=(',',':'))+';\n')
+         json.dumps(version)+';\nvar SWARM_AUTH = '+json.dumps(auth())+';\nvar SWARM_PLAN = '+json.dumps(PLAN,separators=(',',':'))+';\n')
     entries={n:(ASSETS/'addin'/n).read_bytes() for n in ['index.html','ribbon.xml','main.js']}
     entries.update({'plan.js':cfg.encode(),'NOTICE.txt':(ASSETS/'NOTICE.txt').read_bytes()})
     hashes={n:hashlib.sha256(v).hexdigest() for n,v in entries.items()}
-    entries[MARKER]=json.dumps({'name':ID,'hashes':hashes,'version':VERSION},sort_keys=True).encode()
+    entries[MARKER]=json.dumps({'name':ID,'hashes':hashes,'version':version},sort_keys=True).encode()
     return entries
 
 def owned():
@@ -89,9 +89,24 @@ def owned():
         check(f.is_file() and not f.is_symlink() and hashlib.sha256(f.read_bytes()).hexdigest()==h,msg)
     return True
 
+def registered_version():
+    """Reuse the exact v2 add-in on Macs that already run the Codex skill."""
+    if not owned():
+        return None
+    receipt = json.loads((ADDIN / MARKER).read_bytes())
+    version = receipt.get('version')
+    # Only the status dialog changed. Limit compatibility to this release pair
+    # and still check the plan, local auth, paths and every other file.
+    legacy = (VERSION, version) == ('5b65f9155f1ed4b8', '08b8526cda4dcd7a')
+    if version != VERSION and not legacy:
+        return None
+    expected = json.loads(installed_files(version)[MARKER])['hashes']
+    if legacy:
+        expected['main.js'] = '48fe653d892b7ed8278cc9c61662da25751f56f03216db04281f339ea384f227'
+    return version if receipt['hashes'] == expected else None
+
 def current_install():
-    if not owned(): return False
-    return json.loads((ADDIN/MARKER).read_bytes())["hashes"] == json.loads(installed_files()[MARKER])["hashes"]
+    return registered_version() is not None
 
 @contextlib.contextmanager
 def exclusive():

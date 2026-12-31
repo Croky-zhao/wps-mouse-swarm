@@ -6,7 +6,7 @@ import argparse, contextlib, json, math, os, queue, re, secrets, shutil, subproc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.etree import ElementTree as ET
 from pathlib import Path
-from runtime import ASSETS, RUNS, PLAN, VERSION, DATA, check, doctor, setup, configure, exclusive
+from runtime import ASSETS, RUNS, PLAN, registered_version, DATA, check, doctor, setup, configure, exclusive
 
 class Request(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -194,7 +194,7 @@ def run(opts,app,binary):
         print('已创建独立的 WPS 演示副本。运行时请保留该窗口，不要切换或缩放。',flush=True)
         subprocess.run(['/usr/bin/open','-a',str(app),str(workbook)],check=True,timeout=15)
         hello=link.receive(45)
-        check(hello.get('ready') and hello.get('version')==VERSION,'加载项需要重新加载，请正常退出 WPS 后重试。')
+        check(hello.get('ready') and hello.get('version') and hello.get('version')==registered_version(),'加载项需要重新加载，请正常退出 WPS 后重试。')
         pos=link.call('prepare')
         time.sleep(.4)
         layer=Overlay(binary,link.name,pos,video)

@@ -1,7 +1,7 @@
 """Execute checked jobs on private copies. Call from swarm.py only."""
 from pathlib import Path
 import json, math, os, subprocess, sys, tempfile, time
-from runtime import RUNS, VERSION, DATA, check, setup, auth
+from runtime import RUNS, registered_version, DATA, check, setup, auth
 from workbook import Book, resolve, digest, area, verify
 from planner import Plan, batches
 
@@ -29,7 +29,7 @@ def connect(api,link,app,src,sha,mode):
     print('正在打开独立的 WPS 副本，请保留窗口位置和缩放。',flush=True)
     subprocess.run(['/usr/bin/open','-a',str(app),str(workbook)],check=True,timeout=15)
     hello=link.receive(45)
-    check(hello.get('ready') and hello.get('version')==VERSION,'请保存工作，正常退出 WPS 并重试。')
+    check(hello.get('ready') and hello.get('version') and hello.get('version')==registered_version(),'请保存工作，正常退出 WPS 并重试。')
     return workbook
 
 def convert(api,src):

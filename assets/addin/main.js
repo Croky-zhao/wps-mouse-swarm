@@ -3,7 +3,7 @@
 var swarmBusy = false, swarmStarted = false, attempted = {};
 function SwarmStatus() {
     alert(swarmBusy ? "正在工作。切换工作簿即可停止。" :
-        "加载项已就绪。请在 Codex 中输入 $wps-mouse-swarm 并说明填表需求。");
+        "加载项已就绪。请在 DSH 中输入 /wps-mouse-swarm 或在 Codex 中输入 $wps-mouse-swarm，后面加上你的填表需求。");
     return true;
 }
 function SwarmLoad() {
