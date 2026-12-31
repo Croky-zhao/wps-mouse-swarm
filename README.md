@@ -1,5 +1,9 @@
 # WPS Mouse Swarm
 
+[![WPS 多光标实录：分别计算销售额、毛利和毛利率，再汇总各门店销量并生成柱状图](docs/demo/wps-mouse-swarm.gif)](https://github.com/Croky-zhao/wps-mouse-swarm/raw/refs/heads/main/docs/demo/wps-mouse-swarm.mp4)
+
+[完整录屏（MP4，约 15 秒）](https://github.com/Croky-zhao/wps-mouse-swarm/raw/refs/heads/main/docs/demo/wps-mouse-swarm.mp4) · 在 Mac 版 WPS 中处理 4 家门店的 48 笔模拟订单。
+
 一个在 Mac 版 WPS 表格中运行的 Codex Skill。用中文描述想做的报表，Codex 读取工作簿并安排任务，WPS 负责写入数据、计算公式、创建图表和保存。屏幕上的彩色光标会标出每批已完成的操作。
 
 > 用多光标新建一份销售分析报表。用 8 款产品、12 个月的模拟数据，按销售额排名，计算毛利率，再画一张月度销售额与毛利趋势图。
