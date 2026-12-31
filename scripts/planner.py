@@ -83,7 +83,7 @@ def chart_data(src,name,s,writes):
 
 class Plan:
     def __init__(self,book,path):
-        raw=json.loads(path.read_text('utf-8'))
+        raw=json.loads(path.read_text('utf-8-sig'))
         fields(raw,'source_sha256 steps')
         check(raw.get('source_sha256')==book.sha,'源文件与读表时不同，请重新 inspect 并按新内容规划。')
         steps=raw.get('steps')

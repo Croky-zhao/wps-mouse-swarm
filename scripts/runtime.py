@@ -1,13 +1,18 @@
-"""Portable WPS ET registration and local Swift build. Python 3.9+, standard library only."""
+"""Shared task lifecycle and macOS add-in registration. Windows uses win_env and COM."""
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
-import secrets, contextlib, fcntl, hashlib, json, os, platform, plistlib, re, shutil, subprocess, sys, tempfile, time
+import secrets, contextlib, hashlib, json, os, platform, plistlib, re, shutil, subprocess, sys, tempfile, time
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'assets'
 HOME = Path.home()
-DATA = HOME / 'Library/Application Support/WPSMouseSwarm'
+WINDOWS = sys.platform == 'win32'
+if WINDOWS:
+    from win_env import DATA
+else:
+    import fcntl
+    DATA = HOME / 'Library/Application Support/WPSMouseSwarm'
 RUNS = DATA / 'Runs'
 CACHE = HOME / 'Library/Caches/WPSMouseSwarm'
 BUNDLE = 'com.kingsoft.wpsoffice.mac'
@@ -64,6 +69,7 @@ def compile_layer(record=False):
 
 AUTH = DATA/'local-key'
 def auth():
+    if WINDOWS: return None  # No HTTP channel on Windows.
     value=AUTH.read_text('ascii') if AUTH.is_file() else ''
     check(not AUTH.is_symlink() and (not value or re.fullmatch('[0-9a-f]{64}',value)),'本机加载项密钥文件异常。')
     return value
@@ -111,10 +117,17 @@ def current_install():
 @contextlib.contextmanager
 def exclusive():
     DATA.mkdir(mode=0o700,parents=True,exist_ok=True)
-    with (DATA/'session.lock').open('a') as lock:
-        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError: raise RuntimeError('已有演示或配置操作正在运行，请等它结束。')
-        yield
+    with (DATA/'session.lock').open('a+b') as lock:
+        lock.seek(0)
+        try:
+            if WINDOWS:
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            raise RuntimeError('已有演示或配置操作正在运行，请等它结束。') from e
+        yield  # Closing the handle releases the lock on both platforms.
 
 def registry():
     check(not XML.is_symlink() and not ADDIN.is_symlink(),'检测到符号链接，未改动 WPS 配置。')
@@ -171,6 +184,7 @@ def commit(raw,out):
         os.replace(p,XML)
 
 def configure(remove=False):
+    check(not WINDOWS, 'Windows 直接使用 WPS COM，无需注册加载项。')
     raw,found=registry()
     ours=owned()
     if remove:
@@ -228,6 +242,11 @@ def running():
     return subprocess.run(['/usr/bin/pgrep','-x','wpsoffice'],capture_output=True).returncode==0
 
 def setup(record=False):
+    if WINDOWS:
+        from win_env import doctor as windows_doctor
+        windows_doctor(record)
+        RUNS.mkdir(parents=True, exist_ok=True)
+        return None, ROOT / 'scripts/win_overlay.py', False
     app,v=wps_app()
     check((HOME/'Library/Containers'/BUNDLE/'Data').is_dir(),'请先启动一次 WPS，完成首次使用设置并退出。')
     layer=compile_layer(record)
@@ -240,6 +259,9 @@ def setup(record=False):
     return app,layer,changed and was_open
 
 def doctor():
+    if WINDOWS:
+        from win_env import doctor as windows_doctor
+        return windows_doctor()
     app,v=wps_app()
     print('macOS',platform.mac_ver()[0],platform.machine(),'Python',platform.python_version())
     print('WPS',v,app,'正在运行' if running() else '已退出')

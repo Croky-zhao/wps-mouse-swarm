@@ -1,7 +1,7 @@
 """Execute checked jobs on private copies. Call from swarm.py only."""
 from pathlib import Path
-import json, math, os, subprocess, sys, tempfile, time
-from runtime import RUNS, registered_version, DATA, check, setup, auth
+import json, math, sys, tempfile, time
+from runtime import RUNS, DATA, check, setup, auth
 from workbook import Book, resolve, digest, area, verify
 from planner import Plan, batches
 
@@ -27,9 +27,7 @@ def connect(api,link,app,src,sha,mode):
     api.copy_result(src,workbook)
     check(digest(workbook)==sha,'复制期间源文件有变化，请重新检查。')
     print('正在打开独立的 WPS 副本，请保留窗口位置和缩放。',flush=True)
-    subprocess.run(['/usr/bin/open','-a',str(app),str(workbook)],check=True,timeout=15)
-    hello=link.receive(45)
-    check(hello.get('ready') and hello.get('version') and hello.get('version')==registered_version(),'请保存工作，正常退出 WPS 并重试。')
+    link.open(app,workbook)
     return workbook
 
 def convert(api,src):
@@ -40,7 +38,7 @@ def convert(api,src):
     check(raw.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1') and not any(t in raw for t in (b'VBA',b'MACROS',b'AUTO_OPEN',b'ENCRYPTEDPACKAGE',b'ENCRYPTIONINFO')),'只接受普通的可信旧版二进制工作簿，请先在 WPS 另存为无宏 .xlsx。')
     app,_,restart=setup()
     if restart:sys.exit(3)
-    with api.Link() as link:
+    with api.open_link() as link:
         f=connect(api,link,app,src,sha,'Convert')
         ok=link.call('convert',auth=auth())
         path=Path(str(f)+'.xlsx')
@@ -51,14 +49,15 @@ def visible(view,r,c):
     top,left,h,w=view['visible']
     return top<=r<top+max(1,h-1) and left<=c<left+max(1,w-1)
 
-def draw(layer,reply,frame,ids):
+def draw(layer,reply,frame,ids,zoom=100):
     left,top,width,height=frame
-    check(len(reply['boxes'])==len(ids) and reply['z']==100,'无法确认网格位置。')
+    check(len(reply['boxes'])==len(ids) and reply['z']==zoom,'无法确认网格位置。')
     points=[]
     for i,(x,y,w,h) in zip(ids,reply['boxes']):
         check(all(isinstance(q,(float,int)) and math.isfinite(q) for q in (x,y,w,h)),'网格的位置无效。')
-        l=round(reply['x']-left+x*1.2);t=round(reply['y']-top+y*1.2)
-        w=min(round(w*1.2),width-l-16);h=min(round(h*1.2),height-58-t)
+        sx,sy=reply.get('scale',(1.2,1.2))
+        l=round(reply['x']-left+x*sx);t=round(reply['y']-top+y*sy)
+        w=min(round(w*sx),width-l-16);h=min(round(h*sy),height-58-t)
         check(0<l<width and 80<t<height and w>0 and h>0,'目标超出可见网格，请放大 WPS 窗口或检查冻结窗格。')
         points.append([i,l+w-3,t+h-3,l,t,w,h])
     layer.draw(points)
@@ -129,7 +128,7 @@ def execute(api,opts):
     dest.mkdir(parents=True,exist_ok=True)
     app,binary,restart=setup(opts.record)
     if restart:sys.exit(3)
-    with api.Link() as link,tempfile.TemporaryDirectory(dir=DATA) as tmp:
+    with api.open_link() as link,tempfile.TemporaryDirectory(dir=DATA) as tmp:
         f=connect(api,link,app,src,book.sha,'Job')
         pos=link.call('init',auth=auth(),total=plan.total)
         video=Path(tmp)/'job.mp4' if opts.record else None
@@ -140,7 +139,7 @@ def execute(api,opts):
         check(rc==0,'窗口发生变化或录制失败。')
         result=verify(book,f,plan)
         base='新建表格' if opts.file=='@new' else '工作簿' if src.parent==RUNS else src.stem[:50]
-        stem=base+'-多光标-'+time.strftime('%Y%m%d-%H%M%S')+'-'+link.s.key[:5]
+        stem=base+'-多光标-'+time.strftime('%Y%m%d-%H%M%S')+'-'+link.key[:5]
         out=dest/(stem+'.xlsx')
         api.copy_result(f,out)
         check(digest(out)==result.sha,'交付副本与检查结果不一致。')

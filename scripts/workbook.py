@@ -5,6 +5,10 @@ from xml.etree import ElementTree as ET
 from runtime import check, ASSETS, RUNS, compile_layer
 
 def active():
+    from runtime import WINDOWS
+    if WINDOWS:
+        from win_wps import active_file
+        return active_file()
     p=subprocess.run([str(compile_layer()),'--active'],capture_output=True,text=True,timeout=10)
     lines=p.stdout.splitlines()
     msg='无法唯一定位当前本地表格。请保存为本地 .xlsx 并提供文件或路径。'

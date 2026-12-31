@@ -15,12 +15,13 @@ class InstallTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
-        self.env = dict(os.environ, HOME=str(self.home))
+        self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+                        LOCALAPPDATA=str(self.home / 'Local'), PYTHONUTF8='1')
         for key in ('CODEX_HOME', 'DSH_HOME'):
             self.env.pop(key, None)
 
     def install(self, *args, ok=True):
-        result = subprocess.run([sys.executable, '-B', ROOT / 'scripts/install.py', *args],
+        result = subprocess.run([sys.executable, '-B', ROOT / 'scripts/install.py', '--offline', *args],
                                 env=self.env, cwd=self.home, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result.stdout
@@ -32,7 +33,8 @@ class InstallTest(unittest.TestCase):
         for host in ('.dsh', '.codex'):
             dst = self.home / host / BUNDLE
             for item in ('SKILL.md', 'scripts/swarm.py', 'references/plan.md',
-                         'assets/addin/main.js', 'scripts/Swarm.swift'):
+                         'assets/addin/main.js', 'scripts/Swarm.swift', 'scripts/win_wps.py',
+                         'scripts/win_overlay.py', 'scripts/win_env.py'):
                 self.assertEqual((dst / item).read_bytes(), (ROOT / item).read_bytes())
             for item in ('tests', 'docs', '.git'):
                 self.assertFalse((dst / item).exists())
@@ -81,7 +83,12 @@ class InstallTest(unittest.TestCase):
             with self.subTest(relative=relative):
                 link = self.home / 'project' / relative
                 link.parent.mkdir(parents=True, exist_ok=True)
-                link.symlink_to(outside, target_is_directory=True)
+                try:
+                    link.symlink_to(outside, target_is_directory=True)
+                except OSError as exc:
+                    if getattr(exc, 'winerror', None) != 1314:
+                        raise
+                    self.skipTest('This Windows user cannot create symbolic links.')
                 self.install('--target', 'dsh', '--project', self.home / 'project', ok=False)
                 self.assertEqual(list(outside.iterdir()), [])
                 link.unlink()

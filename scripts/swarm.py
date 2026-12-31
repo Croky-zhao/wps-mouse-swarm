@@ -6,7 +6,7 @@ import argparse, contextlib, json, math, os, queue, re, secrets, shutil, subproc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.etree import ElementTree as ET
 from pathlib import Path
-from runtime import ASSETS, RUNS, PLAN, registered_version, DATA, check, doctor, setup, configure, exclusive
+from runtime import WINDOWS, ASSETS, RUNS, PLAN, registered_version, DATA, check, doctor, setup, configure, exclusive
 
 class Request(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -32,10 +32,17 @@ class Request(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+def open_link():
+    if WINDOWS:
+        from win_wps import WindowsLink
+        return WindowsLink()
+    return Link()
+
+
 class Link:
     def __init__(self):
         self.s=ThreadingHTTPServer(('127.0.0.1',0),Request)
-        self.s.key=secrets.token_hex(16)
+        self.key=self.s.key=secrets.token_hex(16)
         self.s.events=queue.Queue(2)
         self.name='WPS-Swarm-%s-%s.xlsx'%(self.s.server_port,self.s.key)
         self.seq=0
@@ -47,6 +54,11 @@ class Link:
         if self.reply: self.reply.put_nowait({'end':True})
         self.s.shutdown()
         self.s.server_close()
+    def open(self,app,workbook):
+        subprocess.run(['/usr/bin/open','-a',str(app),str(workbook)],check=True,timeout=15)
+        hello=self.receive(45)
+        check(hello.get('ready') and hello.get('version') and hello.get('version')==registered_version(),
+              '加载项需要重新加载，请保存工作、正常退出 WPS 后重试。')
     def receive(self,timeout=6):
         try: request,self.reply=self.s.events.get(timeout=timeout)
         except queue.Empty:
@@ -65,7 +77,11 @@ class Overlay:
     def __init__(self,binary,name,pos,video):
         cmd=[str(binary),name]+([str(video)] if video else [])
         env=dict(os.environ,SWARM_LEFT=str(pos['x']-40),SWARM_TOP=str(pos['y']-217))
-        self.proc=subprocess.Popen(cmd,cwd=ASSETS,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+        if WINDOWS:
+            cmd=[sys.executable,'-B','-X','utf8','-u',*cmd]
+        self.proc=subprocess.Popen(cmd,cwd=ASSETS,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                   text=True,encoding='utf-8',bufsize=1,
+                                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         self.lines=queue.Queue()
         def consume():
             for line in self.proc.stdout:self.lines.put(line.strip())
@@ -76,7 +92,7 @@ class Overlay:
         while True:
             try: line=self.lines.get(timeout=12)
             except queue.Empty: raise RuntimeError('光标层启动超时。请确认 WPS 窗口可见。')
-            check(line is not None,'光标层启动失败。请把 WPS 放在主屏幕并放大窗口。'+' '.join(messages))
+            check(line is not None,'光标层启动失败。请检查 WPS 窗口。'+' '.join(messages))
             if line.startswith('ready '):
                 return [int(q) for q in line.split()[1:]]
             messages.append(line)
@@ -88,7 +104,7 @@ class Overlay:
         if self.proc.poll() is None:
             try:self.proc.stdin.close()
             except BrokenPipeError:pass
-            try:self.proc.wait(timeout=6)
+            try:self.proc.wait(timeout=15 if WINDOWS else 6)
             except subprocess.TimeoutExpired:
                 self.proc.terminate()
                 self.proc.wait(timeout=3)
@@ -153,12 +169,14 @@ def verify(path):
 
 def play(link,layer,options):
     left,top,width,height=layer.ready()
-    zoom=min(100,math.floor((width-47)/16.4),math.floor((height-275)/6.95))
+    zoom=100 if WINDOWS else min(100,math.floor((width-47)/16.4),math.floor((height-275)/6.95))
     check(zoom>=55,'WPS 窗口太小。请放大后重试。')
     p=link.call('measure',zoom=zoom)
-    check(p['charts']==7 and p['zoom']==zoom,'无法正确读取图表或设置缩放。')
-    geo=(p['x']-left,p['y']-top,round(46*zoom/100),round(18*zoom/100))
-    check(0<geo[0]<130 and 10<geo[1]<490,'无法定位网格。请把窗口放在主屏幕并关闭全屏。')
+    check(p['charts']==7,'无法读取演示图表。')
+    if not WINDOWS:
+        check(p['zoom']==zoom,'无法正确设置缩放。')
+        geo=(p['x']-left,p['y']-top,round(46*zoom/100),round(18*zoom/100))
+        check(0<geo[0]<130 and 10<geo[1]<490,'无法定位网格。请把窗口放在主屏幕并关闭全屏。')
     wait=lambda ms:time.sleep(ms/1000/options.speed)
     wait(400)
     for page,steps in enumerate(PLAN):
@@ -174,7 +192,11 @@ def play(link,layer,options):
             check(layer.proc.poll() is None,'光标层已关闭，演示停止。')
             response=link.call('write',page=page,row=j)
             check(response['done']==[v[1] for v in batch],'WPS 写入确认不完整。')
-            layer.draw([point(page,item,geo) for item in batch])
+            if WINDOWS:
+                from jobs import draw
+                draw(layer,response,(left,top,width,height),[v[0] for v in batch],p['zoom'])
+            else:
+                layer.draw([point(page,item,geo) for item in batch])
             time.sleep(max(0,(.098 if page==2 else .09)/options.speed-(time.monotonic()-start)))
         wait(260);layer.draw([]);wait(1400 if page==2 else 480)
     result=link.call('save')
@@ -187,14 +209,12 @@ def run(opts,app,binary):
     dest=opts.output_dir.expanduser().resolve()
     dest.mkdir(parents=True,exist_ok=True)
     check(dest!=RUNS.resolve(),'请选择演示缓存以外的输出目录。')
-    with Link() as link, tempfile.TemporaryDirectory(dir=DATA) as temp:
+    with open_link() as link, tempfile.TemporaryDirectory(dir=DATA) as temp:
         workbook=RUNS/link.name
         copy_result(ASSETS/'template.xlsx',workbook)
         video=Path(temp)/'record.mp4' if opts.record else None
         print('已创建独立的 WPS 演示副本。运行时请保留该窗口，不要切换或缩放。',flush=True)
-        subprocess.run(['/usr/bin/open','-a',str(app),str(workbook)],check=True,timeout=15)
-        hello=link.receive(45)
-        check(hello.get('ready') and hello.get('version') and hello.get('version')==registered_version(),'加载项需要重新加载，请正常退出 WPS 后重试。')
+        link.open(app,workbook)
         pos=link.call('prepare')
         time.sleep(.4)
         layer=Overlay(binary,link.name,pos,video)
@@ -202,7 +222,7 @@ def run(opts,app,binary):
         finally: rc=layer.finish()
         check(rc==0,'窗口发生变化或录屏未完成。')
         info=verify(workbook)
-        stem='WPS-Swarm-'+time.strftime('%Y%m%d-%H%M%S')+'-'+link.s.key[:6]
+        stem='WPS-Swarm-'+time.strftime('%Y%m%d-%H%M%S')+'-'+link.key[:6]
         final=dest/(stem+'.xlsx')
         copy_result(workbook,final)
         info['workbook']=str(final)
@@ -215,10 +235,10 @@ def run(opts,app,binary):
 
 def main():
     os.umask(0o077)
-    parser=argparse.ArgumentParser(description='在 Mac 版 WPS 中使用彩色光标填表、计算和绘图')
+    parser=argparse.ArgumentParser(description='在 Windows 或 macOS 的 WPS 表格中使用彩色光标填表、计算和绘图')
     sub=parser.add_subparsers(dest='task',required=True)
     sub.add_parser('doctor',help='只读检查运行环境')
-    sub.add_parser('setup',help='安装多光标专用加载项')
+    sub.add_parser('setup',help='检查 Windows 运行环境或安装 macOS 加载项')
     sub.add_parser('remove',help='移除多光标加载项，保留报表和其他加载项')
     sub.add_parser('verify',help='校验已保存的演示工作簿').add_argument('file',type=Path)
     go=sub.add_parser('run',help='新建副本，运行并校验')
@@ -228,6 +248,12 @@ def main():
     import jobs
     jobs.arguments(sub)
     opts=parser.parse_args()
+    if WINDOWS:
+        if opts.task=='remove':
+            return print('Windows 通过 COM 直接操作 WPS，无需移除加载项。')
+        if opts.task not in ('inspect','validate','verify') or getattr(opts,'file',None)=='@active':
+            from win_env import enter
+            enter()
     if opts.task=='doctor':return doctor()
     if opts.task=='verify':return print(json.dumps(verify(opts.file)))
     if opts.task in ('inspect','validate'):return jobs.execute(sys.modules[__name__],opts)
@@ -246,6 +272,9 @@ def perform(opts):
     run(opts,app,binary)
 
 if __name__=='__main__':
+    if WINDOWS:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
     try:main()
     except KeyboardInterrupt:sys.exit('任务已停止，当前副本由 WPS 保留。')
     except (OSError,RuntimeError,ValueError,KeyError,TypeError,IndexError,StopIteration,OverflowError,subprocess.SubprocessError,ET.ParseError,zipfile.BadZipFile) as e:
